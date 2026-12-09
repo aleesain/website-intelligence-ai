@@ -1,4 +1,3 @@
-
 streamlit
 requests
 beautifulsoup4
@@ -7,3 +6,4 @@ python-dotenv
 pandas
 openpyxl
 reportlab
+supabase
