@@ -700,7 +700,7 @@ def extract_contacts(pages):
 
         found_emails = re.findall(
 
-            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+**.**[A-Za-z]{2,}\b",
+            r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
 
             text
 
@@ -738,7 +738,7 @@ def extract_contacts(pages):
 
         found_phones = re.findall(
 
-            r"**\+**?\d[\d\s().-]{7,}\d",
+            r"\+?\d[\d\s().-]{7,}\d",
 
             text
 
