@@ -14,7 +14,7 @@ def get_secret(name, default=""):
         return os.getenv(name, default)
 
 SUPABASE_URL = get_secret("SUPABASE_URL")
-SUPABASE_KEY = get_secret("SUPABASE_ANON_KEY")
+SUPABASE_ANON_KEY = get_secret("SUPABASE_ANON_KEY")
 GEMINI_API_KEY = get_secret("GEMINI_API_KEY")
 GEMINI_MODEL = get_secret("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
@@ -33,9 +33,9 @@ div.stButton > button { border-radius: 9px; }
 
 @st.cache_resource
 def supabase_client():
-    if not SUPABASE_URL or not SUPABASE_KEY:
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         return None
-    return create_client(SUPABASE_URL, SUPABASE_KEY)
+    return create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 
 db = supabase_client()
 
