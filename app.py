@@ -35,7 +35,7 @@ div.stButton > button { border-radius: 9px; }
 def supabase_client():
     if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         return None
-    return create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
+    return create_client(SUPABASE_URL, SUPABASE_KEY)
 
 db = supabase_client()
 
@@ -108,7 +108,7 @@ st.sidebar.success(user.email or "Signed in")
 if st.sidebar.button("Sign out", use_container_width=True):
     logout()
 
-page = st.sidebar.radio("Workspace", ["Dashboard", "Clients", "Website Analyzer", "Settings"])
+page = st.sidebar.radio("Workspace", ["Dashboard", "Clients", "Website Analyzer", "Audit History", "Settings"])
 st.sidebar.divider()
 st.sidebar.caption("Powered by Gemini · Secured by Supabase")
 
@@ -117,6 +117,67 @@ def fetch_clients():
 
 def fetch_websites():
     return db.table("websites").select("id, client_id, url, label, created_at").order("created_at", desc=True).execute().data
+
+def fetch_profile():
+    rows = db.table("profiles").select("*").eq("id", user.id).limit(1).execute().data
+    return rows[0] if rows else {}
+
+def branded_pdf(result, brand_name, footer_text, brand_color):
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+    from xml.sax.saxutils import escape
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=18*mm, leftMargin=18*mm,
+                            topMargin=20*mm, bottomMargin=18*mm, title="Website Intelligence Report")
+    styles = getSampleStyleSheet()
+    accent = colors.HexColor(brand_color if brand_color else "#3157D5")
+    styles.add(ParagraphStyle(name="BrandTitle", parent=styles["Title"], textColor=accent, alignment=TA_LEFT, spaceAfter=5))
+    styles.add(ParagraphStyle(name="Section", parent=styles["Heading2"], textColor=accent, spaceBefore=12, spaceAfter=5))
+    story = []
+    report = result.get("report", {})
+    safe = lambda value: escape(str(value or "—"))
+    story.append(Paragraph(safe(brand_name), styles["BrandTitle"]))
+    story.append(Paragraph("Website Intelligence Report", styles["Heading1"]))
+    story.append(Paragraph(f"Client: {safe(result.get('client_name'))}<br/>Website: {safe(result.get('website_url'))}<br/>Report date: {safe(result.get('created_at') or 'Just generated')}", styles["BodyText"]))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph(f"SEO checklist score: {result.get('seo_score', 0)}%  |  Pages analyzed: {len(result.get('pages', []))}", styles["Heading2"]))
+    for key, label in [("business_overview","Business overview"),("industry","Industry"),("website_type","Website type"),("business_model","Business model"),("products_services","Products and services"),("target_audience","Target audience"),("strengths","Strengths"),("weaknesses","Potential weaknesses"),("opportunities","Opportunities"),("competitor_search_terms","Suggested competitor search terms")]:
+        value = report.get(key)
+        if value:
+            story.append(Paragraph(label, styles["Section"]))
+            story.append(Paragraph(safe(value).replace("\n", "<br/>"), styles["BodyText"]))
+    story.append(Paragraph("SEO checklist", styles["Section"]))
+    checks = result.get("seo", {}).get("checks", [])
+    table_data = [["Check", "Status", "Details"]]
+    for item in checks:
+        table_data.append([safe(item.get("Check") or item.get("Item") or item.get("check")), safe(item.get("Status") or item.get("status")), safe(item.get("Details") or item.get("Recommendation") or item.get("details"))])
+    if len(table_data) > 1:
+        table = Table(table_data, repeatRows=1, colWidths=[48*mm, 22*mm, 100*mm])
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),accent),("TEXTCOLOR",(0,0),(-1,0),colors.white),("GRID",(0,0),(-1,-1),0.35,colors.lightgrey),("VALIGN",(0,0),(-1,-1),"TOP"),("FONTSIZE",(0,0),(-1,-1),8),("PADDING",(0,0),(-1,-1),5)]))
+        story.append(table)
+    contacts = result.get("contacts", {})
+    story.append(Paragraph("Contact information", styles["Section"]))
+    story.append(Paragraph("Emails: " + safe(", ".join(contacts.get("emails", []))) + "<br/>Phones: " + safe(", ".join(contacts.get("phones", []))) + "<br/>Social profiles: " + safe(", ".join(contacts.get("social_links", []))), styles["BodyText"]))
+    story.append(Paragraph("Detected technologies", styles["Section"]))
+    story.append(Paragraph(safe(", ".join(result.get("technologies", [])) if isinstance(result.get("technologies"), list) else result.get("technologies")), styles["BodyText"]))
+    def page_footer(canvas, doc):
+        canvas.saveState()
+        canvas.setStrokeColor(accent)
+        canvas.setLineWidth(1)
+        canvas.line(18*mm, 13*mm, A4[0]-18*mm, 13*mm)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.grey)
+        canvas.drawString(18*mm, 8*mm, footer_text or brand_name)
+        canvas.drawRightString(A4[0]-18*mm, 8*mm, f"Page {doc.page}")
+        canvas.restoreState()
+    doc.build(story, onFirstPage=page_footer, onLaterPages=page_footer)
+    return buffer.getvalue()
 
 if page == "Dashboard":
     st.title("Agency overview")
@@ -341,15 +402,80 @@ elif page == "Website Analyzer":
                 c1, c2 = st.columns(2)
                 c1.download_button("Download Excel", excel, file_name="website_intelligence_report.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                 c2.download_button("Download PDF", pdf, file_name="website_intelligence_report.pdf", mime="application/pdf")
+                profile = fetch_profile()
+                branded = branded_pdf(result, profile.get("agency_name") or "Website Intelligence", profile.get("report_footer") or "Confidential client report", profile.get("brand_color") or "#3157D5")
+                st.download_button("Download white-label PDF", branded, file_name="branded_website_audit.pdf", mime="application/pdf")
             except Exception as exc:
                 st.warning(f"PDF/Excel export could not be prepared: {exc}")
 
 
+elif page == "Audit History":
+    st.title("Audit history")
+    st.caption("Review previous website analyses saved in your agency workspace.")
+    try:
+        rows = db.table("audits").select("id, website_id, status, seo_score, report, seo, contacts, technologies, pages, created_at").order("created_at", desc=True).limit(100).execute().data
+        websites = fetch_websites()
+        clients = fetch_clients()
+        site_map = {w["id"]: w for w in websites}
+        client_map = {c["id"]: c for c in clients}
+        if not rows:
+            st.info("No saved audits yet. Run an analysis from Website Analyzer to create your first audit.")
+        else:
+            display = []
+            for a in rows:
+                site = site_map.get(a.get("website_id"), {})
+                client = client_map.get(site.get("client_id"), {})
+                display.append({"Date": (a.get("created_at") or "")[:19].replace("T", " "), "Client": client.get("name", "—"), "Website": site.get("url", "—"), "SEO score": f"{a.get('seo_score', 0)}%", "Status": a.get("status", "completed")})
+            st.dataframe(display, use_container_width=True, hide_index=True)
+            choices = {f"{(a.get('created_at') or '')[:19]} · {site_map.get(a.get('website_id'), {}).get('url', 'Website')} · {a.get('seo_score', 0)}%": a for a in rows}
+            selected = st.selectbox("Open an audit", list(choices.keys()))
+            audit = choices[selected]
+            site = site_map.get(audit.get("website_id"), {})
+            client = client_map.get(site.get("client_id"), {})
+            payload = {"report": audit.get("report") or {}, "seo": audit.get("seo") or {}, "contacts": audit.get("contacts") or {}, "technologies": audit.get("technologies") or [], "pages": audit.get("pages") or [], "seo_score": audit.get("seo_score", 0), "client_name": client.get("name", "—"), "website_url": site.get("url", "—"), "created_at": audit.get("created_at", "")}
+            st.subheader(payload["report"].get("company_name") or "Saved website report")
+            st.caption(f"{payload['client_name']} · {payload['website_url']} · {payload['created_at']}")
+            st.metric("SEO checklist score", f"{payload['seo_score']}%")
+            with st.expander("Business intelligence", expanded=True):
+                for key in ["business_overview", "industry", "website_type", "business_model", "products_services", "target_audience", "strengths", "weaknesses", "opportunities"]:
+                    if payload["report"].get(key):
+                        st.markdown(f"**{key.replace('_', ' ').title()}**")
+                        st.write(payload["report"][key])
+            with st.expander("SEO checks"):
+                st.dataframe(payload["seo"].get("checks", []), use_container_width=True, hide_index=True)
+            with st.expander("Contacts and technologies"):
+                st.write("Emails", payload["contacts"].get("emails", []))
+                st.write("Phones", payload["contacts"].get("phones", []))
+                st.write("Social profiles", payload["contacts"].get("social_links", []))
+                st.write("Technologies", payload["technologies"])
+            profile = fetch_profile()
+            pdf_bytes = branded_pdf(payload, profile.get("agency_name") or "Website Intelligence", profile.get("report_footer") or "Confidential client report", profile.get("brand_color") or "#3157D5")
+            st.download_button("Download branded PDF", pdf_bytes, file_name="website_audit_report.pdf", mime="application/pdf")
+    except Exception as exc:
+        st.error(f"Could not load audit history: {exc}")
+
 elif page == "Settings":
     st.title("Workspace settings")
-    st.subheader("Agency profile")
-    st.write(f"Signed-in account: **{user.email}**")
-    st.caption("Agency profile editing, logo upload, team invitations and white-label settings will be added in later milestones.")
+    st.caption("Set the agency identity used on client-facing reports.")
+    try:
+        profile = fetch_profile()
+        with st.form("agency_branding_form"):
+            agency_name = st.text_input("Agency name", value=profile.get("agency_name") or "")
+            report_footer = st.text_input("Report footer text", value=profile.get("report_footer") or "Confidential client report")
+            brand_color = st.text_input("Brand accent color (hex)", value=profile.get("brand_color") or "#3157D5", help="Example: #3157D5")
+            save_brand = st.form_submit_button("Save branding", use_container_width=True)
+        if save_brand:
+            import re
+            if not re.fullmatch(r"#[0-9A-Fa-f]{6}", brand_color.strip()):
+                st.error("Enter a valid six-digit hex color, such as #3157D5.")
+            else:
+                db.table("profiles").upsert({"id": user.id, "agency_name": agency_name.strip(), "report_footer": report_footer.strip(), "brand_color": brand_color.strip()}, on_conflict="id").execute()
+                st.success("Agency branding saved.")
+                st.rerun()
+        st.subheader("Report branding preview")
+        st.markdown(f"<div style='border-left:6px solid {profile.get('brand_color') or '#3157D5'};padding:12px 16px;background:#131e33;border-radius:8px'><strong>{profile.get('agency_name') or 'Your agency name'}</strong><br/><span style='color:#9ba9c2'>{profile.get('report_footer') or 'Confidential client report'}</span></div>", unsafe_allow_html=True)
+    except Exception as exc:
+        st.error(f"Could not load or save agency settings: {exc}")
     st.subheader("Connected services")
     st.write("Supabase database: configured")
     st.write("Gemini API:", "configured" if GEMINI_API_KEY else "not configured")
