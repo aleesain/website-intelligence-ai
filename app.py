@@ -35,7 +35,7 @@ div.stButton > button { border-radius: 9px; }
 def supabase_client():
     if not SUPABASE_URL or not SUPABASE_ANON_KEY:
         return None
-    return create_client(SUPABASE_URL, SUPABASE_KEY)
+    return create_client(SUPABASE_URL, SUPABASE_ANON_KEY)
 
 db = supabase_client()
 
